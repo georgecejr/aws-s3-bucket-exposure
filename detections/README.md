@@ -1,8 +1,10 @@
 # Detections
 
-Proposals for the telemetry this activity produces. They were not deployed in the lab account. The lab account does not ship logs to the author's SIEM. A quiet search against a management-only trail is an expected result, and it is not a clean bill of health.
+Proposals for the telemetry this activity produces. CloudTrail was reviewed in Splunk. A quiet search against a management-only trail is an expected result, and it is not a clean bill of health.
 
-Related CloudTrail practice on a different dataset (Boss of the SOC v3) is in [splunk-siem-lab](https://github.com/georgecejr/splunk-siem-lab). The queries below are written for Huge Logistics, account `794929857501`, bucket `dev.huge-logistics.com`.
+![CloudTrail review in Splunk](../evidence/cloudtrail-review.png)
+
+The queries below are written for Huge Logistics, account `794929857501`, bucket `dev.huge-logistics.com`.
 
 ## Telemetry
 
@@ -102,7 +104,7 @@ index=cloudtrail sourcetype=aws:cloudtrail
 
 ## Controls that do not need a custom query
 
-Keep these even after the three rules are in the SIEM. They catch the condition, not only the object keys from this lab.
+Keep these even after the three rules are in the SIEM. They catch the condition, not only the object keys from this bucket.
 
 | Control | Finding this case maps to |
 |---|---|

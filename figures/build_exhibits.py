@@ -1,4 +1,4 @@
-"""Build the assessment exhibits. Output is original artwork from the lab session results."""
+"""Build the exhibits from the session results."""
 
 from pathlib import Path
 
@@ -117,7 +117,7 @@ def exposure_path():
 
     d.text(
         (48, 390),
-        "Lab account 794929857501   ·   us-east-1   ·   bucket dev.huge-logistics.com",
+        "Account 794929857501   ·   us-east-1   ·   bucket dev.huge-logistics.com",
         font=font(14),
         fill=MUTED,
     )
@@ -130,7 +130,7 @@ def access_results():
     d.text((48, 32), "Who could list, and who could read", font=font(28, True), fill=TEXT)
     d.text(
         (48, 74),
-        "Results from the lab session. Anonymous calls were unsigned. The other two rows are IAM users.",
+        "Results from the session. Anonymous calls were unsigned. The other two rows are IAM users.",
         font=font(16),
         fill=MUTED,
     )

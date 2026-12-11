@@ -1,6 +1,10 @@
 # Bucket policy
 
-Retrieved in the session with `s3:GetBucketPolicy` on `dev.huge-logistics.com`. The document below is reconstructed from that retrieval and checked against the access results. It contains no secret values.
+Retrieved in the session with `s3:GetBucketPolicy` on `dev.huge-logistics.com`. The left pane is the policy. The right pane is the unsigned list: the root list succeeds, and both recursive lists are denied.
+
+![Bucket policy and unsigned listing](../evidence/bucket-policy-and-listing.png)
+
+The document below is reconstructed from that retrieval and checked against the access results.
 
 ```json
 {
@@ -99,7 +103,7 @@ An explicit deny overrides the allow. This statement denies `pam-test` `s3:Get*`
 
 What it does:
 
-- `pam-test` cannot download `flag.txt` or `website_transactions_export.csv`.
+- `pam-test` cannot download `website_transactions_export.csv`.
 
 What it leaves open:
 

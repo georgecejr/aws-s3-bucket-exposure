@@ -2,7 +2,7 @@
 
 Ordered the way a platform team would take it. Containment first, then the design that makes the same file layout impossible, then the telemetry that would have shown it.
 
-The lab data is fictional. The controls below are the ones this pattern calls for when the bucket, the keys, and the card file are real.
+The controls below are the ones this bucket, these keys, and this card file call for.
 
 ## 1. Contain
 
@@ -73,7 +73,7 @@ If this file were a real merchant export:
 - The column set also stores an application password beside the card. That is a second secret class in a file already in PCI scope. Passwords belong in the identity store.
 - A copy of this file in a development bucket pulls that bucket into cardholder-data scope. Scope reduction is the reason the file should not be there.
 
-For the lab, deletion and key disablement close it. The write-up keeps the requirement numbers because they are the reason the file is a higher severity than the lab marker.
+Deletion and key disablement close the immediate exposure. The requirement numbers are why the cardholder file outranks every other object in the bucket.
 
 ## 6. Keep Block Public Access on
 

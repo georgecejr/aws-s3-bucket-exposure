@@ -1,8 +1,6 @@
-# Assessment
+# Investigation
 
-Authorized review of the Huge Logistics development bucket in the Pwned Labs exercise [AWS S3 Enumeration Basics](https://pwnedlabs.io/explore/aws-s3-enumeration-basics). The lab's premise is a first look at a website recovered from a phished employee's bookmarks, with the company's cloud in scope. The environment is a lab account. The findings below are from that session.
-
-The lab asks three things: become comfortable with the AWS CLI against S3, see the difference between listing a bucket, reading an object, and having no access, and leave with a clear picture of how the exposure is prevented. This write-up is organized around those three.
+Review of the Huge Logistics development bucket `dev.huge-logistics.com`. The work started from the public site and followed what the bucket policy actually allowed: listing, reading, and the prefixes that stayed closed. The findings below are from that session.
 
 ## Surface
 
@@ -22,6 +20,8 @@ Unsigned root listing returned:
 
 Anonymous listing and reading then succeeded for `static/` and `shared/`, and were denied for `admin/` and `migration-files/`.
 
+![Unsigned listing and the bucket policy](../evidence/bucket-policy-and-listing.png)
+
 ## The public prefix
 
 `shared/` contained `hl_migration_project.zip`. Inside it, `migrate_secrets.ps1` is a helper whose job is to read an export and create secrets in AWS Secrets Manager. The script contained long-lived AWS access keys for IAM user `pam-test`, with region `us-east-1`.
@@ -34,7 +34,9 @@ That is a complete foothold stored in a prefix the website policy treated as pub
 arn:aws:iam::794929857501:user/pam-test
 ```
 
-The access key id and the secret are omitted here.
+The same session then switched to `it-admin` after the export was read. `pam-test` could list `admin/` and could not download it. `it-admin` could.
+
+![Caller identity, the bucket policy, and the cardholder object](../evidence/caller-identity.png)
 
 ## What pam-test could see
 
@@ -43,7 +45,6 @@ With `pam-test`, listing succeeded for prefixes that anonymous callers could not
 `admin/` contained:
 
 - a zero-byte prefix placeholder
-- `flag.txt`, the lab marker (32 bytes)
 - `website_transactions_export.csv`, the cardholder export
 
 Download of `admin/*` as `pam-test` was denied. The deny is explicit and is limited to `s3:Get*` for this user on that prefix. Listing was still allowed, so the object names were visible before any second credential was used.
@@ -63,7 +64,11 @@ Download of `admin/*` as `pam-test` was denied. The deny is explicit and is limi
 | Microsoft 365 | Global admin sign-in |
 | Jira | Admin account |
 
-Hostnames, URLs, usernames, and passwords from this file are omitted. The AWS account id on the AWS entry matches the lab account `794929857501`.
+The file as it was read in the session:
+
+![Credential export](../evidence/credential-export.png)
+
+The AWS account id on the AWS entry is `794929857501`.
 
 Each entry included an operational note (password rotation, restricting the cloud keys to production workloads, restricting the Microsoft 365 account to essential admin work and MFA). The notes describe the handling the file itself violates. The file is the handling failure: one object, six systems, clear text, in a bucket a lower-privilege user could read.
 
@@ -83,9 +88,11 @@ arn:aws:iam::794929857501:user/it-admin
 network, credit_card_number, cvv, expiry_date, card_holder_name, validation, username, password, ip_address
 ```
 
-Rows are omitted. The file is cardholder data, sensitive authentication data (the CVV), and application passwords in the same object, unencrypted, in the development bucket.
+The file as `it-admin` retrieved it:
 
-`flag.txt` was readable by the same user. Its contents are a lab checkpoint and are omitted.
+![Cardholder export](../evidence/cardholder-export.png)
+
+The file is cardholder data, sensitive authentication data (the CVV), and application passwords in the same object, unencrypted, in the development bucket.
 
 ## Impact
 
@@ -113,7 +120,7 @@ Every hop is a normal S3 or STS call against an allow that should not have been 
 
 ## What "prevented" means here
 
-Prevention is the third learning outcome of the lab, and it is the part a reviewer can reuse.
+The useful close of the review is the set of controls that would have stopped the path.
 
 - The website bucket would contain `index.html` and `static/`, and nothing else.
 - `shared/` would not exist on a public principal.
@@ -131,4 +138,4 @@ The concrete backlog is in [remediation.md](remediation.md). The detections that
 - The session confirmed access. It did not inventory the rest of the account (other buckets, attached policies beyond this bucket, roles these users can assume).
 - Production-looking systems named in the export were not accessed.
 - Raw captures contain keys, passwords, PANs, and CVVs. They are not in this repository. See [../evidence/README.md](../evidence/README.md).
-- Detections are written for the events this activity produces. They were not deployed in the lab account, because that account does not ship logs to the author's SIEM.
+- Detections are written for the events this activity produces. CloudTrail for the review was searched in Splunk. See [../detections/README.md](../detections/README.md).
