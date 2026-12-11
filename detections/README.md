@@ -1,21 +1,17 @@
 # Detections
 
-Proposals for the telemetry this activity produces. CloudTrail was reviewed in Splunk. A quiet search against a management-only trail is an expected result, and it is not a clean bill of health.
+These are the CloudTrail signals for the path in the [investigation](../documentation/investigation.md). They are written for account `794929857501` and bucket `dev.huge-logistics.com`. The match logic is the CloudTrail record itself, so it can be implemented in CloudTrail Lake or in whatever store receives the trail. The examples use CloudTrail Lake SQL. Replace the event data store identifier with the organization's.
 
-![CloudTrail review in Splunk](../evidence/cloudtrail-review.png)
+Two facts decide whether a rule can fire.
 
-The queries below are written for Huge Logistics, account `794929857501`, bucket `dev.huge-logistics.com`.
-
-## Telemetry
-
-| Event | Trail type | What it proves |
+| Event class | Examples from this session | On a default trail? |
 |---|---|---|
-| `sts:GetCallerIdentity` | Management | A key was used, and from where |
-| `s3:GetBucketPolicy` | Management | The policy was read |
-| `s3:ListObjects` / `ListObjectsV2` | Data event | The inventory was listed |
-| `s3:GetObject` | Data event | An object was read |
+| Management | `sts:GetCallerIdentity`, `s3:GetBucketPolicy` | Yes |
+| Data | `ListObjectsV2`, `GetObject` | No, until S3 data events are enabled for the bucket, or S3 server access logs are shipped to a log-archive account |
 
-Anonymous object access uses this identity shape in CloudTrail data events:
+Rules 1 and 2 match data events. They stay silent until that telemetry exists. Rule 3 matches management events and can run today. Silence on rule 3 after the keys are disabled is the healthy state. Silence on rules 1 and 2, while data events are off, means the question was not asked.
+
+Anonymous object access is recorded with this identity. There is no IAM user, and there is no access key.
 
 ```json
 "userIdentity": {
@@ -25,97 +21,137 @@ Anonymous object access uses this identity shape in CloudTrail data events:
 }
 ```
 
-Until data events (or S3 server access logging) are on for the bucket, rules 1 and 2 have nothing to match. Rule 3 is the one a default trail can run today.
-
 ---
 
-## Rule 1. Anonymous read or list of this bucket
+## Rule 1. An anonymous caller listed or read this bucket
 
-**Question.** Did an unauthenticated principal list this bucket or read an object in it?
+**Question.** Did anyone without credentials list `dev.huge-logistics.com` or read an object in it?
 
-**Why this bucket.** `PublicRead` and `ListBucketRootAndShared` make that a granted action, not a probe that depends on a bug.
+**Why this rule.** `PublicRead` and `ListBucketRootAndShared` make that a granted action. The first hop of this exposure is exactly that grant, used against `shared/`.
 
-```spl
-index=cloudtrail sourcetype=aws:cloudtrail eventSource="s3.amazonaws.com"
-  eventName IN ("GetObject","ListObjects","ListObjectsV2")
-| spath path=requestParameters.bucketName output=bucket
-| where bucket="dev.huge-logistics.com"
-| spath path=userIdentity.principalId output=principal
-| spath path=userIdentity.accountId output=account
-| where principal="ANONYMOUS_PRINCIPAL" OR account="anonymous"
-| spath path=requestParameters.key output=object_key
-| spath path=requestParameters.prefix output=prefix
-| table _time, eventName, src, object_key, prefix, errorCode
-```
+**Match.**
 
-**Would have matched.** The unsigned list of the bucket root, the unsigned list of `shared/`, and the unsigned get of `hl_migration_project.zip`.
-
-**Tuning.** A public website on purpose will match `GetObject` of `static/*` and `index.html` forever. Scope the alert to keys outside those two, or retire the alert once Block Public Access is on and treat any remaining anonymous event as a page-the-channel event. `errorCode=AccessDenied` on `admin/` and `migration-files/` is useful as a separate low-severity hunt: someone is knocking on prefixes the policy already hides from anonymous list.
-
----
-
-## Rule 2. Read of the export or the cardholder file
-
-**Question.** Did anyone read the migration export or the cardholder object?
-
-```spl
-index=cloudtrail sourcetype=aws:cloudtrail eventSource="s3.amazonaws.com" eventName="GetObject"
-| spath path=requestParameters.bucketName output=bucket
-| spath path=requestParameters.key output=object_key
-| where bucket="dev.huge-logistics.com"
-  AND (object_key="migration-files/test-export.xml"
-    OR object_key="admin/website_transactions_export.csv"
-    OR like(object_key, "shared/%.zip")
-    OR like(object_key, "%migrate_secrets.ps1"))
-| spath path=userIdentity.arn output=actor
-| table _time, actor, src, object_key, userAgent, errorCode
-```
-
-**Would have matched.** `pam-test` reading `test-export.xml`, and `it-admin` reading `website_transactions_export.csv`, and the anonymous get of the zip.
-
-**Tuning.** These object keys should not be read by a workload on a schedule. Any hit is a review, including when `errorCode` is null. After the objects are deleted, keep the rule: a later `GetObject` means a version or a copy came back.
-
-Pair it with a Macie sensitive-data finding for card numbers and AWS credentials in the same bucket. Macie does not depend on someone knowing the object key in advance. The CloudTrail rule covers the known keys; Macie covers the next file that lands with the same contents.
-
----
-
-## Rule 3. These keys were used
-
-**Question.** Did `pam-test` or `it-admin` call STS or S3 at all?
-
-This one runs on a management trail. It is the detection that survives the data-event gap. It will not name the CSV. It will show that the keys from the script and the export were presented.
-
-```spl
-index=cloudtrail sourcetype=aws:cloudtrail
-| spath path=userIdentity.arn output=actor
-| where actor IN (
-    "arn:aws:iam::794929857501:user/pam-test",
-    "arn:aws:iam::794929857501:user/it-admin")
-| stats count values(eventName) as apis earliest(_time) as first latest(_time) as last
-    values(sourceIPAddress) as src values(userAgent) as agents by actor
-| sort - count
-```
-
-**Would have matched.** Both `GetCallerIdentity` calls in the session, and `GetBucketPolicy`.
-
-**Tuning.** After the keys are disabled, this rule should go quiet. A later event means a key was recreated or a second key was missed. While the users still exist for a migration, restrict the alert to `sourceIPAddress` outside the build network and to `userAgent` values that are not the pipeline. A Kali user agent on these two users is a page, and it lines up with GuardDuty `PenTest:IAMUser/KaliLinux` when that protection is on.
-
----
-
-## Controls that do not need a custom query
-
-Keep these even after the three rules are in the SIEM. They catch the condition, not only the object keys from this bucket.
-
-| Control | Finding this case maps to |
+| Field | Value |
 |---|---|
-| IAM Access Analyzer | Public read on the bucket policy |
+| `eventSource` | `s3.amazonaws.com` |
+| `eventName` | `GetObject`, `ListObjects`, or `ListObjectsV2` |
+| `requestParameters.bucketName` | `dev.huge-logistics.com` |
+| `userIdentity.principalId` | `ANONYMOUS_PRINCIPAL` |
+
+```sql
+SELECT eventTime, eventName, sourceIPAddress,
+       userIdentity.principalId,
+       requestParameters.bucketName,
+       requestParameters.key,
+       requestParameters.prefix,
+       errorCode
+FROM cloudtrail_data_store
+WHERE eventSource = 's3.amazonaws.com'
+  AND eventName IN ('GetObject', 'ListObjects', 'ListObjectsV2')
+  AND requestParameters.bucketName = 'dev.huge-logistics.com'
+  AND userIdentity.principalId = 'ANONYMOUS_PRINCIPAL'
+```
+
+**What this session would have produced.** An unsigned list of the bucket root, an unsigned list of `shared/`, and an unsigned get of `hl_migration_project.zip`. Denied lists of `admin/` and `migration-files/` would appear as the same caller with `errorCode` set, which is a useful low-severity companion: someone is asking for prefixes the policy already hides from anonymous list.
+
+**Tuning.** A deliberately public site will match `GetObject` of `static/*` and `index.html` for as long as those objects are public. Scope the alert to every other key, or retire the alert once Block Public Access is on and treat any remaining anonymous event as immediate. After origin access control is in place, anonymous success against this bucket should not happen at all.
+
+---
+
+## Rule 2. Someone read the export, the script, or the cardholder file
+
+**Question.** Did any principal read the objects that held keys or cardholder data?
+
+**Why this rule.** Rule 1 watches the anonymous caller. This rule watches the objects, whoever reads them. `pam-test` reading `test-export.xml` and `it-admin` reading the CSV are authenticated data events. They will not appear in rule 1.
+
+**Match.**
+
+| Field | Value |
+|---|---|
+| `eventSource` | `s3.amazonaws.com` |
+| `eventName` | `GetObject` |
+| `requestParameters.bucketName` | `dev.huge-logistics.com` |
+| `requestParameters.key` | `migration-files/test-export.xml`, `admin/website_transactions_export.csv`, `shared/hl_migration_project.zip`, or any key ending in `migrate_secrets.ps1` |
+
+```sql
+SELECT eventTime, eventName, sourceIPAddress,
+       userIdentity.arn,
+       requestParameters.key,
+       userAgent,
+       errorCode
+FROM cloudtrail_data_store
+WHERE eventSource = 's3.amazonaws.com'
+  AND eventName = 'GetObject'
+  AND requestParameters.bucketName = 'dev.huge-logistics.com'
+  AND (
+        requestParameters.key IN (
+          'migration-files/test-export.xml',
+          'admin/website_transactions_export.csv',
+          'shared/hl_migration_project.zip'
+        )
+        OR requestParameters.key LIKE '%migrate_secrets.ps1'
+      )
+```
+
+**What this session would have produced.** The anonymous get of the zip, `pam-test` reading the export, and `it-admin` reading the CSV. A hit with an empty `errorCode` is a completed read.
+
+**Tuning.** These keys should not be on a workload's steady schedule. Any success is a review. Keep the rule after the objects are deleted: a later `GetObject` means a version, a replica, or a copy came back.
+
+Pair the rule with Macie on the bucket. Macie classifies card numbers and AWS credentials without being told the object key. CloudTrail answers "who read the file we already know about." Macie answers "a new file with the same contents just landed."
+
+---
+
+## Rule 3. These two keys were used
+
+**Question.** Did `pam-test` or `it-admin` call AWS at all?
+
+**Why this rule.** It is the detection that survives the data-event gap. It cannot name the CSV. It can show that the keys recovered from the script and the export were presented, which is the question to answer while data events are being turned on, and the question to keep answering after the keys are supposed to be dead.
+
+**Match.**
+
+| Field | Value |
+|---|---|
+| `userIdentity.arn` | `arn:aws:iam::794929857501:user/pam-test` or `arn:aws:iam::794929857501:user/it-admin` |
+
+```sql
+SELECT userIdentity.arn AS actor,
+       COUNT(*) AS calls,
+       MIN(eventTime) AS first_seen,
+       MAX(eventTime) AS last_seen,
+       ARRAY_AGG(DISTINCT eventName) AS apis,
+       ARRAY_AGG(DISTINCT sourceIPAddress) AS sources
+FROM cloudtrail_data_store
+WHERE userIdentity.arn IN (
+        'arn:aws:iam::794929857501:user/pam-test',
+        'arn:aws:iam::794929857501:user/it-admin'
+      )
+GROUP BY userIdentity.arn
+```
+
+**What this session would have produced.** Both `GetCallerIdentity` calls, and `GetBucketPolicy`.
+
+**Tuning.** After both keys are disabled, this rule should return nothing. A later event means a second key was missed or a new key was created. While a migration role is replacing these users, alert when `sourceIPAddress` is outside the build network. GuardDuty finding `PenTest:IAMUser/KaliLinux` covers the same keys when they are used from that class of workstation and GuardDuty is enabled. The two are complementary: this rule is specific to these two users, and GuardDuty is specific to the client.
+
+---
+
+## Controls that catch the condition
+
+The three rules are about this bucket and these two users. The controls below catch the same class of mistake in the next bucket, without a custom query per object key.
+
+| Control | What it would have raised here |
+|---|---|
+| S3 Block Public Access, account and bucket | The anonymous list and the anonymous get fail, because `RestrictPublicBuckets` stops a public bucket policy from granting access |
+| IAM Access Analyzer | A finding for public read on the bucket policy |
+| AWS Config `s3-bucket-level-public-access-prohibited` | The bucket is outside Block Public Access |
+| AWS Config `s3-account-level-public-access-blocks-periodic` | The account is outside Block Public Access |
+| AWS Config `access-keys-rotated` | Keys old enough to have been written into a script |
 | GuardDuty S3 protection | `Policy:S3/BucketAnonymousAccessGranted` |
 | GuardDuty | `Policy:S3/BucketBlockPublicAccessDisabled` if Block Public Access is later turned off |
-| GuardDuty | `PenTest:IAMUser/KaliLinux` for key use from this workstation class |
-| AWS Config | `s3-bucket-level-public-access-prohibited`, `s3-account-level-public-access-blocks-periodic`, `access-keys-rotated` |
-| Macie | Card-number and AWS-credential identifiers in the bucket |
-| Security Hub | The Config and GuardDuty findings in one place, with the bucket name as the resource |
+| Macie | A sensitive-data finding for card numbers and for AWS credentials in the bucket |
+| Security Hub | The Config and GuardDuty findings on one queue, with the bucket as the resource |
+
+Data events have a cost, and they are worth it on the buckets that can hold credentials or payment data. They are not required on every bucket in the account for this exposure to have been visible. This bucket qualifies on both grounds: it held keys, and it held cardholder data.
 
 ## How to read an empty search
 
-An empty management-trail search for `GetObject` means data events are off, or the search is pointed at the wrong index. The session read the CSV. On a default trail the visible evidence is the `it-admin` `GetCallerIdentity` that happened first. The object event itself is missing until data events are enabled.
+Search the management trail for `GetObject` on `dev.huge-logistics.com` and the result will be empty, because that event is not in a management trail. The session still read the CSV. On the trail that exists today, the evidence is the `it-admin` `GetCallerIdentity` that preceded the read. The object event appears when data events for this bucket are enabled, and not before.

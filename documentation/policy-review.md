@@ -6,6 +6,22 @@ Retrieved in the session with `s3:GetBucketPolicy` on `dev.huge-logistics.com`. 
 
 The document below is reconstructed from that retrieval and checked against the access results.
 
+## How a statement is decided
+
+AWS gathers every statement that matches the caller, the action, the resource, and the conditions.
+
+- If any matching statement has `Effect: Deny`, the call is denied. An explicit deny overrides an allow.
+- If no statement matches, the call is denied.
+- The call is allowed only when at least one `Allow` matches and no `Deny` matches.
+
+`Sid` is a name for people reading the policy. It is not an input to that decision. `AllowAllExceptAdmin` can say "except admin" and still grant access to `admin/`, which is what happened here.
+
+`Principal: "*"` means every caller, including a caller who sends no credentials. An unsigned CLI request is that caller.
+
+`s3:ListBucket` is a permission on the bucket. A prefix such as `admin/` is not its own resource. It is a condition (`s3:prefix`) on the list. That is why a policy can look as if it locked a folder and still allow a root list that reveals the folder's name.
+
+`s3:GetObject` is a permission on the object. Being told the name and being handed the bytes are separate decisions. `pam-test` received the first on `admin/` and was refused the second.
+
 ```json
 {
   "Version": "2012-10-17",

@@ -65,13 +65,13 @@ The migration script can keep its retry logic. It should call `New-SECSecret` wi
 
 ## 5. Payment data
 
-If this file were a real merchant export:
+This file stores the CVV, the PAN in clear text, and an application password on the same row.
 
 - Stop writing it. PCI DSS requirement 3.3.1: sensitive authentication data, including the CVV, is not retained after authorization, including when encrypted.
 - PCI DSS requirement 3.5.1: the PAN is unreadable wherever it is stored. A clear-text CSV fails that on its own.
 - Tokenize at the processor. The development account should hold tokens or nothing.
 - The column set also stores an application password beside the card. That is a second secret class in a file already in PCI scope. Passwords belong in the identity store.
-- A copy of this file in a development bucket pulls that bucket into cardholder-data scope. Scope reduction is the reason the file should not be there.
+- A copy of this file in a development bucket pulls that bucket, the IAM users who can read it, and any backup of the bucket into cardholder-data scope. Scope reduction is the reason the file should not be there.
 
 Deletion and key disablement close the immediate exposure. The requirement numbers are why the cardholder file outranks every other object in the bucket.
 
